@@ -4,27 +4,29 @@ import { Reflector } from 'three/addons/objects/Reflector.js';
 // Amplitude (metres), wave number in X and Z (radians/metre), angular speed, phase.
 // The long swell travels across the bow; shorter cross seas break up the crests.
 const waves = [
-  [0.062, -0.59, 1.21, 0.91, 1.45],
-  [0.048, -0.71, 2.08, 1.06, 0.11],
-  [0.026, -1.36, 2.98, 1.39, 4.18],
-  [0.012, 1.97, 2.28, 1.34, 2.03],
-  [0.012, -1.09, 5.69, 1.53, 1.93],
-  [0.009, -3.42, 6.73, 1.77, 0.47],
-  [0.006, 2.08, 9.13, 1.94, 4.67],
-  [0.0035, -6.34, 10.41, 2.19, 0.78],
+  [0.048, -0.72, 1.36, 1.03, 1.45],
+  [0.034, -0.43, 2.43, 1.43, 0.11],
+  [0.029, -1.85, 3.23, 1.74, 4.18],
+  [0.016, 0.84, 3.66, 1.67, 2.03],
+  [0.021, -1.09, 5.69, 1.53, 1.93],
+  [0.014, -3.42, 6.73, 1.77, 0.47],
+  [0.009, 0.45, 9.13, 1.94, 4.67],
+  [0.0055, -6.34, 10.41, 2.19, 0.78],
 ];
 
 export function waterHeight(x, z, timeSeconds) {
   let height = 0;
   for (const [amplitude, kx, kz, speed, phase] of waves) {
-    height += amplitude * Math.sin(kx * x + kz * z - speed * timeSeconds + phase);
+    // Intersecting wave trains slowly bend each crest along its length.
+    const crossSea = .48 * (kz * x - kx * z) + phase + .18 * timeSeconds;
+    height += amplitude * Math.sin(kx * x + kz * z - speed * timeSeconds + phase + .82 * Math.sin(crossSea));
   }
   return height;
 }
 
 // Use the same spectrum on the CPU for the boat and on the GPU for the water mesh.
 const waveEquations = waves.map(([a, x, z, speed, phase]) => `
-    wave(surface, p, vec2(${x.toFixed(3)}, ${z.toFixed(3)}), ${a.toFixed(4)}, ${speed.toFixed(3)}, ${phase.toFixed(3)});`).join('');
+    wave(surface, ahead, p, outgoing, vec2(${x.toFixed(3)}, ${z.toFixed(3)}), ${a.toFixed(4)}, ${speed.toFixed(3)}, ${phase.toFixed(3)});`).join('');
 
 const waterShader = {
   name: 'Sheltered open water',
@@ -34,118 +36,173 @@ const waterShader = {
     textureMatrix: { value: new THREE.Matrix4() },
     waterTime: { value: 0 },
     hullPose: { value: new THREE.Vector3() },
+    pilePosition: { value: new THREE.Vector2() },
     ripples: { value: null },
     horizon: { value: new THREE.Color('#8297a9') },
   },
   vertexShader: /* glsl */`
-    uniform mat4 textureMatrix;
     uniform float waterTime;
-    varying vec4 mirrorCoord;
     varying vec3 waterPosition;
     varying vec2 longSlope;
+    varying float swellHorizon;
 
-    void wave(inout vec3 surface, vec2 p, vec2 k, float amplitude, float speed, float offset) {
-      float phase = dot(k, p) - waterTime * speed + offset;
-      surface += vec3(amplitude * sin(phase), amplitude * k * cos(phase));
+    void wave(inout vec3 surface, inout vec2 ahead, vec2 p, vec2 outgoing, vec2 k, float amplitude, float speed, float offset) {
+      vec2 bend = .48 * vec2(k.y,-k.x);
+      float crossSea = dot(bend,p) + offset + .18*waterTime;
+      float phase = dot(k,p) - waterTime*speed + offset + .82*sin(crossSea);
+      vec2 gradient = k + .82*cos(crossSea)*bend;
+      surface += vec3(amplitude*sin(phase), amplitude*gradient*cos(phase));
+      ahead += amplitude*sin(phase + dot(outgoing,gradient)*vec2(.52,1.61));
     }
 
     void main() {
       vec2 p = vec2(position.x, -position.y);
       vec3 surface = vec3(0.0);
+      vec2 ahead = vec2(0.);
+      vec2 outgoing = normalize(p - cameraPosition.xz);
       ${waveEquations}
+      vec2 crestAngle = (ahead - surface.x) / vec2(.52,1.61);
+      swellHorizon = max(0., max(crestAngle.x, crestAngle.y));
+      // The far grid represents the wind-averaged surface under the mist.
+      surface *= 1. - smoothstep(14.,32.,max(abs(p.x),abs(p.y)));
       vec3 displaced = vec3(position.xy, surface.x);
       waterPosition = (modelMatrix * vec4(displaced, 1.0)).xyz;
       longSlope = surface.yz;
-      mirrorCoord = textureMatrix * vec4(displaced, 1.0);
       gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
     }
   `,
   fragmentShader: /* glsl */`
     uniform sampler2D tDiffuse;
     uniform sampler2D ripples;
+    uniform mat4 textureMatrix;
     uniform vec3 hullPose;
+    uniform vec2 pilePosition;
     uniform vec3 horizon;
     uniform float waterTime;
-    varying vec4 mirrorCoord;
     varying vec3 waterPosition;
     varying vec2 longSlope;
+    varying float swellHorizon;
+
+    float hashCell(vec2 p) {
+      vec3 h = fract(vec3(p.xyx) * .1031);
+      h += dot(h,h.yzx + 33.33);
+      return fract((h.x+h.y)*h.z);
+    }
+    float vapor(vec2 p) {
+      vec2 cell = floor(p), w = fract(p);
+      w = w*w*(3.-2.*w);
+      return mix(mix(hashCell(cell),hashCell(cell+vec2(1.,0.)),w.x),
+                 mix(hashCell(cell+vec2(0.,1.)),hashCell(cell+1.),w.x),w.y)-.5;
+    }
 
     void main() {
       vec2 p = waterPosition.xz;
       vec3 viewRay = normalize(cameraPosition - waterPosition);
       float range = distance(waterPosition.xz, cameraPosition.xz);
-      vec2 stretch = p + vec2(sin(p.y * 1.3 + waterTime * 0.17), cos(p.x * 0.7)) * 0.065;
-      vec2 fine = texture2D(ripples, stretch * 0.21 + vec2(0.004,-0.018) * waterTime).rg * 2.0 - 1.0;
-      vec2 capillary = texture2D(ripples, stretch * 0.75 + vec2(-0.012,0.037) * waterTime).rg * 2.0 - 1.0;
-      float resolved = 1.0 - smoothstep(6.0, 15.0, range);
-      // Wind passes in patches, leaving smooth slicks between bands of fine chop.
-      float breeze = smoothstep(-0.55, 0.68, sin(p.x * 1.93 + p.y * 0.62 + waterTime * .18)
-                    * .55 + sin(p.x * .74 - p.y * 1.55 - waterTime * .11) * .45);
-      vec2 slope = longSlope + mix(0.075, 0.17, resolved) * mix(.42, 1.15, breeze) * fine
-                   + .075 * resolved * breeze * capillary;
-      // Small wind waves ride over the long swell. Their changing phases bend
-      // individual crests and scatter skylight across the foreground.
-      vec2 wind = vec2(-.38,.925);
-      vec2 crosswind = vec2(.925,.38);
-      float along = dot(wind, p), acrossWind = dot(crosswind, p);
-      vec4 angles = along * vec4(10.1,16.9,24.7,43.8)
-                  + acrossWind * vec4(2.8,-3.3,9.2,-7.5)
-                  - waterTime * vec4(1.6,2.5,3.3,4.6);
-      angles += sin(acrossWind * vec4(1.6,2.1,2.6,3.2)
-                    + along * vec4(.62,-.5,.94,.43) + waterTime * .39) * 1.42;
-      float chop = dot(cos(angles), vec4(.056,.049,.038,.027));
-      slope += (wind * chop + crosswind * .31 * dot(sin(angles), vec4(.055,.038,.024,.01)))
-                * mix(.5,1.22,breeze) * mix(.28,1.,resolved);
-      // The hull interrupts passing swells. Short diffraction ripples break
-      // its reflection close to the chines and in the lee of the transom.
+      // Two wind-driven wave fields move through the swell at different speeds.
+      // Use wind coordinates so the long faces lie across the camera's view.
+      vec2 wind = vec2(-.40, .9165);
+      vec2 crosswind = vec2(.9165, .40);
+      vec2 sea = vec2(dot(p,crosswind),dot(p,wind));
+      float t = waterTime;
+      vec2 driftUV = vec2(sea.x * .105 - t * .003, sea.y * .12 - t * .036);
+      vec2 warp = texture2D(ripples, driftUV).br - .5;
+      vec2 secondary = vec2(dot(p,vec2(.995,-.10)), dot(p,vec2(.10,.995)));
+      vec2 uv = sea * vec2(.126,.26) + vec2(.004,-.082) * t + .045 * warp;
+      vec2 slopeA = texture2D(ripples,uv).rg * 2. - 1.;
+      vec2 slopeB = texture2D(ripples,secondary * vec2(.37,.73)
+                    + vec2(-.016,-.122) * t - .065 * warp).rg * 2. - 1.;
+      float breeze = smoothstep(-.32,.32,warp.x + .12 * sin(sea.x * .94 + sea.y * .63 - t * .14));
+      float resolved = 1. - smoothstep(4.8, 12.5, range);
+      vec2 slope = longSlope
+                 + mix(.07,.37,resolved) * (.68 + .75 * breeze) * (slopeA.x * crosswind + slopeA.y * wind)
+                 + resolved * (.045 + .145 * breeze) * (slopeB.x * vec2(.995,-.10) + slopeB.y * vec2(.10,.995));
+
+      // Swell hitting the hull breaks into shorter wavelets. Let its disturbance
+      // decay away from the skiff, leaving the open surface quieter.
       float c = cos(hullPose.z), s = sin(hullPose.z);
       vec2 hull = mat2(c,s,-s,c) * (p - hullPose.xy);
-      vec2 nearest = clamp(hull, vec2(-.46,-1.75), vec2(.46,1.80));
+      vec2 nearest = clamp(hull, vec2(-.42,-1.66), vec2(.42,1.71));
       vec2 outward = hull - nearest;
       float radial = max(length(outward), .001);
-      vec2 localDir = outward / radial;
-      vec2 wakeDir = mat2(c,-s,s,c) * localDir;
-      float wakeRange = max(radial - .25, 0.);
-      float phase = wakeRange * 27. - waterTime * 3.4
-          + 1.9 * sin(hull.y * 3.6 + hull.x * 1.5 - waterTime * .8) + 2. * fine.r;
-      float packet = .55 + .45 * sin(wakeRange * 5.8 - waterTime * .83 + hull.y * 1.4);
-      slope += wakeDir * (.135 * cos(phase) + .069 * sin(phase * 1.63 - .6 * waterTime))
-                  * exp(-wakeRange * 1.35) * packet;
-      vec3 normal = normalize(vec3(-slope.x, 1.0, -slope.y));
-      vec3 reflectedRay = reflect(-viewRay, normal);
-      float cosView = max(dot(normal, viewRay), 0.0);
+      vec2 wakeDir = mat2(c,-s,s,c) * (outward / radial);
+      float wakeRange = max(radial - .34, 0.);
+      float packet = .50 + .43 * sin(6.3 * wakeRange - 1.2 * t + 1.6 * hull.y);
+      float crest = 30. * wakeRange - 3.8 * t + 1.8 * sin(hull.y * 3.4 - .83*t) + 2.3*slopeA.y;
+      slope += wakeDir * (.16*cos(crest) + .055*cos(1.72*crest)) * exp(-1.7*wakeRange)*packet;
 
-      // A facet reflecting another swell sees dark water below the misty skylight.
-      float skyVisible = smoothstep(-0.046, 0.102, reflectedRay.y);
-      float fresnel = 0.030 + 0.970 * pow(1.0 - cosView, 4.55);
-      vec3 deep = vec3(0.0016, 0.0032, 0.0044);
-      vec3 reflectionLight = horizon * mix(0.013, 0.76, skyVisible);
-      vec3 surface = mix(deep, reflectionLight, fresnel);
+      vec2 pileOffset = p - pilePosition;
+      float pileRadius = max(length(pileOffset), .001);
+      slope += pileOffset / pileRadius * .09 * cos(29. * pileRadius - t * 3.8 + 1.1*slopeA.y)
+               * exp(-2.9*pileRadius);
 
-      // The mirrored camera captures the transom and mooring pile. Along-sight
-      // slope stretches their reflections into strips between the small waves.
+      vec3 normal = normalize(vec3(-slope.x, 1., -slope.y));
+      vec3 ray = reflect(-viewRay, normal);
+      // The swell sets the broad sheen. The smaller ripples mostly shape the
+      // silhouettes it reflects and the narrow dark faces turned below the sky.
+      vec2 sheenSlope = mix(longSlope, slope, mix(.24,.56,resolved));
+      vec3 sheenNormal = normalize(vec3(-sheenSlope.x,1.,-sheenSlope.y));
+      float cosView = mix(max(dot(sheenNormal,viewRay),0.), max(viewRay.y,0.), .33);
+      float fresnel = .025 + .975 * pow(1. - cosView, 4.7);
+
+      // At a grazing angle, a steep face sees the shadow of another wave. The
+      // remaining faces pick up cool skylight, including the fine crests above it.
+      float waterHorizon = mix(-.035,swellHorizon,.62);
+      float skyVisible = smoothstep(-.09,.036,ray.y-waterHorizon);
+      float broadSky = smoothstep(-.12,.07,reflect(-viewRay,sheenNormal).y-waterHorizon);
+      skyVisible = mix(broadSky,skyVisible,mix(.40,.85,resolved));
+      vec3 deep = vec3(.0011,.0027,.0039);
+      vec3 skylight = horizon * mix(.019, .81, skyVisible) * vec3(.85,.97,1.04);
+      vec3 surface = mix(deep, skylight, fresnel);
+
+      // Intersect the reflected sightline with the boat's depth. Near the keel
+      // a facet sees the hull immediately; in front of it, the same tilt sees a
+      // different part of the transom several metres away.
       vec2 look = normalize(viewRay.xz);
-      vec2 across = vec2(look.y, -look.x);
-      vec2 distortion = vec2(dot(slope, across) * 0.090, dot(slope, look) * 0.205);
-      vec2 uv = mirrorCoord.xy / mirrorCoord.w;
-      vec3 reflectedObject = texture2D(tDiffuse, clamp(uv + distortion, 0.002, 0.998)).rgb;
-      vec3 reflectionRatio = clamp(reflectedObject / horizon, 0.008, 1.03);
-
+      vec2 localLook = mat2(c,s,-s,c) * look;
+      vec2 nearestHull = clamp(hull,vec2(-.48,-1.65),vec2(.48,2.05));
+      float hullDepth = max(0., dot(hull - nearestHull,localLook)
+                          + .43 * smoothstep(-2.3,-1.4,dot(hull,localLook)));
+      float pileDepth = max(0., dot(pileOffset,look));
+      vec2 crossView = vec2(look.y,-look.x);
+      float pileLane = 1. - smoothstep(.22,.55,abs(dot(pileOffset,crossView)));
+      float reflectedDepth = mix(hullDepth,pileDepth,pileLane);
+      vec3 hit = waterPosition + ray * (reflectedDepth / max(.55, -dot(ray.xz,look)));
+      vec4 projected = textureMatrix * vec4(hit.x, -hit.z, hit.y, 1.);
+      vec2 reflectedUV = clamp(projected.xy / projected.w, vec2(.002),vec2(.998));
+      // The unresolved capillary waves widen the reflected image. The
+      // footprint grows with the path length between water and reflecting object.
+      float path = min(reflectedDepth,3.);
+      vec2 mirrorSize = vec2(textureSize(tDiffuse,0));
+      vec2 blur = vec2(.0009,.008) * path;
+      float lod = log2(1. + mirrorSize.y * (.002 + .007*path));
+      vec3 mirror = textureLod(tDiffuse,reflectedUV,lod).rgb * .5
+                  + textureLod(tDiffuse,reflectedUV + blur,lod).rgb * .25
+                  + textureLod(tDiffuse,reflectedUV - blur,lod).rgb * .25;
+      vec3 reflectedLight = clamp((mirror / horizon - .012) / .988, 0., 1.02);
+      surface *= reflectedLight;
       // Fog on this stretch of open water is stratified close to the surface.
       // Its near transition follows the grazing ray angle even as the camera drifts.
       float grazing = max(viewRay.y, 0.0);
-      vec2 drift = vec2(0.00072, -0.00054) * waterTime;
-      float lowMist = texture2D(ripples, p * vec2(0.012, 0.008) + drift).b - 0.5;
-      float mistWisps = texture2D(ripples, p * vec2(0.023, 0.009) - drift * 0.3).b - 0.5;
+      vec2 drift = vec2(.017,-.009) * waterTime;
+      float lowMist = vapor(p * .19 + drift);
+      float mistWisps = vapor(p * .43 - .54*drift + 17.15);
       float fogEdge = 0.024 * lowMist + 0.008 * mistWisps +
                       0.005 * sin(p.x * 0.43 + p.y * 0.18 + waterTime * 0.035);
-      float haze = 1.0 - smoothstep(0.069, 0.194, grazing + fogEdge);
+      // The brightest sky opening is behind the boat. The fog over the
+      // open water to port is in the shade of the wider cloud bank.
+      float openSky = smoothstep(-.12, .54, -viewRay.x);
+      float haze = 1.0 - smoothstep(0.068, 0.189, grazing + fogEdge + .011 * (1. - openSky));
+      haze += .082 * (1.-haze) * (1.-smoothstep(.16,.265,grazing)) * smoothstep(.1, 1., radial);
       haze = max(haze, smoothstep(15.0, 32.0, range));
-      float bank = smoothstep(0.028, 0.070, grazing) * (1.0 - smoothstep(0.11, 0.18, grazing));
-      vec3 color = mix(surface, horizon * (1.0 + bank * (0.095 * lowMist + 0.04 * mistWisps)), haze);
-      color *= mix(vec3(1.0), reflectionRatio, smoothstep(0.035, 0.12, grazing));
-      float keelDistance = length(vec2((p.x - 0.12) / 1.16, p.y / 2.88));
-      color *= 0.58 + 0.42 * smoothstep(0.72, 1.30, keelDistance);
+      // Objects already carry the mist along their reflected sightline.
+      // At their feet they still cast a near-black reflection in the water.
+      float mirrorLight = dot(reflectedLight, vec3(.21,.72,.07));
+      haze *= mix(smoothstep(.008,.52,mirrorLight),1.,smoothstep(8.5,15.,range));
+      float bank = smoothstep(.065,.103,grazing) * (1. - smoothstep(.13,.19,grazing));
+      vec3 color = mix(surface, horizon * (1.0 + bank * (0.23 * lowMist + 0.08 * mistWisps - .035)), haze);
+      // Indirect light is occluded beneath the overhanging transom.
+      color *= mix(.55,1.,smoothstep(.20,.93,radial));
       gl_FragColor = vec4(color, 1.0);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -155,9 +212,9 @@ const waterShader = {
 
 function waterGeometry() {
   // Fine vertex spacing near the boat, increasing out to the barely visible horizon.
-  const geometry = new THREE.PlaneGeometry(2, 2, 158, 158);
+  const geometry = new THREE.PlaneGeometry(2, 2, 196, 196);
   const positions = geometry.getAttribute('position');
-  const spread = (v) => v * (6 + 148 * v * v);
+  const spread = (v) => v * (11 + 143 * Math.pow(Math.abs(v), 6));
   for (let i = 0; i < positions.count; i++) {
     positions.setXY(i, spread(positions.getX(i)), spread(positions.getY(i)));
   }
@@ -180,7 +237,10 @@ function reflectionLighting(renderer) {
       const along = Math.cos(latitude);
       const dot = Math.cos(phi) * along * source.x + up * source.y + Math.sin(phi) * along * source.z;
       const silver = Math.pow(Math.max(0, dot), 6) * 1.35;
-      const light = 0.019 + sky * (0.41 + silver + 0.16 * Math.max(up, 0));
+      // A low opening in the cloud is reflected along the worn side plating.
+      const portOpening = Math.pow(Math.max(0, -Math.cos(phi) * .53 - Math.sin(phi) * .85), 3)
+                        * Math.exp(-((up - .19) ** 2) / .026);
+      const light = 0.019 + sky * (0.41 + silver + .80 * portOpening + 0.16 * Math.max(up, 0));
       const i = (y * width + x) * 4;
       pixels[i] = light * 0.85;
       pixels[i + 1] = light * 0.94;
@@ -233,6 +293,9 @@ export function createEnvironment(renderer, scene, camera) {
     textureWidth: 768,
     textureHeight: 512,
   });
+  const mirrorTexture = water.getRenderTarget().texture;
+  mirrorTexture.generateMipmaps = true;
+  mirrorTexture.minFilter = THREE.LinearMipmapLinearFilter;
   water.name = 'Wind ripples and reflected harbor';
   water.rotation.x = -Math.PI / 2;
   water.material.uniforms.ripples.value = ripples;
@@ -242,13 +305,14 @@ export function createEnvironment(renderer, scene, camera) {
   scene.add(water);
 
   return {
-    update(timeSeconds, boat) {
+    update(timeSeconds, boat, pile) {
+      water.material.uniforms.pilePosition.value.set(pile.position.x, pile.position.z);
       water.material.uniforms.hullPose.value.set(boat.position.x, boat.position.z, boat.rotation.y);
       water.material.uniforms.waterTime.value = timeSeconds;
       scene.backgroundRotation.y = Math.sin(timeSeconds * 0.003) * 0.016;
       // The near transom is clear and the bow progressively recedes into sea mist.
       scene.fog.near = Math.max(0.5, camera.position.length() - 0.85);
-      scene.fog.far = scene.fog.near + 8.1;
+      scene.fog.far = scene.fog.near + 9.85;
     },
     resize(width, height) {
       const scale = Math.min(0.75, 1024 / Math.max(width, height));

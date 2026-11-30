@@ -55,7 +55,10 @@ export function createLens(renderer, camera) {
         float range = -p.z;
         float ao = 1.;
         if (range < 16.) ao = contactShadow(p, n);
-        float coc = clamp(abs(1. - 7.4 / range) * 2.6, .28, 1.5);
+        // Set focus in the aft half. Blur falls on the near face of a swell
+        // and on the bow together, independent of the device pixel ratio.
+        float coc = clamp(abs(1. - 7.25 / range) * 4.7, .43, 2.6);
+        coc *= (1. / texel.y) / 720.;
         vec2 radius = texel * coc;
         vec3 rgb = texture2D(image, vUv).rgb * .32;
         rgb += texture2D(image,vUv+radius*vec2(.92,.38)).rgb * .17;
@@ -65,7 +68,7 @@ export function createLens(renderer, camera) {
         rgb *= ao;
         float y = dot(rgb, vec3(.2126,.7152,.0722));
         // Retain the cold blue glints without lifting the oil-dark troughs.
-        rgb *= mix(.85, 1., smoothstep(.006,.14,y));
+        rgb *= mix(.64, 1., smoothstep(.002,.095,y));
         float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy + floor(filmTime * 15.),
                             vec2(.06711056,.00583715)))) - .5;
         rgb += grain * (.0002 + .006 * sqrt(max(y,0.)));

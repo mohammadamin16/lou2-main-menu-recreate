@@ -93,22 +93,33 @@ export function createBoat() {
   const hull = plate('plating',0xf1f8ff,.51,.32,.004);
   const wornSurface=loader.load(import.meta.env.BASE_URL+'hull-plating-surface.webp');
   wornSurface.anisotropy=8;
+  hull.bumpMap=null;
+  hull.normalMap=loader.load(import.meta.env.BASE_URL+'hull-plating-normal.webp');
+  hull.normalMap.anisotropy=8;
+  hull.normalScale.set(.76,.82);
+  hull.aoMap=wornSurface;
   hull.roughnessMap=wornSurface;
   hull.metalnessMap=wornSurface;
   hull.roughness=1;
   hull.metalness=.38;
-  const inside = plate('lining',0x9eabb7,.76,.17,.003);
-  const rail = plate('gunwale',0xbac3c9,.56,.45,.004);
+  const inside = plate('lining',0x94a5b3,.72,.16,.004);
+  const rail = plate('gunwale',0xadb7be,.59,.45,.003);
   const transom = plate('stern',0xb0b5b3,.69,.22,.009);
-  const decking = plate('deck',0x818e92,.76,.16,.006);
+  const wetStern=loader.load(import.meta.env.BASE_URL+'hull-stern-surface.webp');
+  wetStern.anisotropy=8;
+  transom.aoMap=transom.roughnessMap=transom.metalnessMap=wetStern;
+  transom.roughness=1;
+  transom.metalness=.32;
+  const decking = plate('deck',0x78848c,.80,.13,.005);
+  const recess = metal(0x202b30,.84,.10);
   const dull = metal(0x697777,.57,.53);
   const pewter = metal(0x889497,.44,.62);
   const dark = metal(0x303b3d,.64,.42);
   const rubber = metal(0x212b2b,.92,.03);
   const rope = metal(0x3e4039,.94,.045);
   const ropeTwine = metal(0x6e6f5e,.96,.01);
-  const netDark = metal(0x333a33,.99,0);
-  const netLight = metal(0x484b3c,.95,.01);
+  const netDark = metal(0x151c1c,.99,0);
+  const netLight = metal(0x2a302a,.95,.01);
   let seed=953432;
   const random=()=>((seed=Math.imul(1664525,seed)+1013904223|0)>>>0)/4294967296;
 
@@ -175,7 +186,7 @@ export function createBoat() {
       append(buildStrip(1,7,(u,v)=>{
         const p=skin(z+(u-.5)*.040,.23+v*.70,side,.035+.011*Math.sin(v*Math.PI));
         return p;
-      },side===-1),dull);
+      },side===-1),inside);
       for(const t of [.34,.63,.90]) stud(skin(z,t,side,.047),.009,dark);
     }
     // Seated aluminum fasteners, individually irregular, follow the formed longitudinal seams.
@@ -220,17 +231,17 @@ export function createBoat() {
     for(const [dx,dz] of [[.026,.033],[.18,.039],[.040,.145]]){
       stud(V(x-side*dx,.561,2.104-dz),.011,pewter,1);
     }
-    for(const top of [.32,.09]) for(const xx of [.50,.63]) stud(V(side*xx,top,2.105),.0085,dull,2);
-    box(side*.395,.228,2.105,.021,.297,.012,dark);
+    for(const top of [.32,.09]) for(const xx of [.50,.63]) stud(V(side*xx,top,2.105),.006,dark,2);
+    box(side*.395,.228,2.105,.014,.274,.008,recess);
   }
   box(0,.285,2.098,.52,.241,.055,transom);
-  for(const x of [-.205,.205]) for(const y of [.21,.36]) stud(V(x,y,2.128),.015,pewter,2);
+  for(const x of [-.205,.205]) for(const y of [.21,.36]) stud(V(x,y,2.128),.009,dark,2);
 
   // The floor and boxed buoyancy seats sit well below the sheer. The light silhouette at
   // the bow comes from a shallow locker hatch with a small hardware handle.
   append(buildStrip(56,6,(u,v)=>{
     const z=THREE.MathUtils.lerp(-2.15,2.055,u),s=crossSection(z);
-    const height=Math.max(.085,s.keel+.175);
+    const height=Math.max(-.062,s.keel+.135);
     const width=skin(z,(height-s.keel)/(s.sheer-s.keel),1,.021).x;
     return V((v*2-1)*width,height+Math.abs(2*v-1)*.013,z);
   },false),decking);
@@ -238,9 +249,9 @@ export function createBoat() {
     const points=[];
     for(let i=0;i<17;i++){
       const z=-1.83+i*.237, s=crossSection(z);
-      if(Math.abs(x)<s.beam*.65) points.push(V(x,Math.max(.085,s.keel+.175)+.006+Math.abs(x)*.016,z));
+      if(Math.abs(x)<s.beam*.65) points.push(V(x,Math.max(-.062,s.keel+.135)+.006+Math.abs(x)*.016,z));
     }
-    tube(points,.010,dull,23,6);
+    tube(points,.008,recess,23,6);
   }
   function seat(z,length,y){
     const top=(u,v,drop=0)=>{
@@ -254,23 +265,29 @@ export function createBoat() {
       append(buildStrip(8,1,(v,h)=>{
         return top(u,v,.105*(1-h));
       },u===0),inside);
-      tube([top(u,.012),top(u,.5),top(u,.988)],.012,dull,15,7);
+      tube([top(u,.012),top(u,.5),top(u,.988)],.009,dark,15,7);
     }
     for(const side of [-1,1]) for(const offset of [-.32,.32]){
       const p=top(.5+offset,side===-1?.05:.95);
       stud(p,.009,pewter,1);
     }
   }
-  seat(-1.49,.33,.324);
-  seat(.01,.283,.234);
-  seat(1.48,.30,.239);
+  seat(-1.56,.38,.246);
+  seat(1.54,.36,.179);
   append(buildStrip(30,8,(u,v)=>{
     const z=THREE.MathUtils.lerp(-2.399,-1.80,u),s=crossSection(z);
     return V((v*2-1)*Math.max(.004,s.beam-.015),s.sheer+.004+.024*(1-(v*2-1)**2),z);
   },false),decking);
+  // The bow locker casts a narrow shadow into the forward well.
+  append(buildStrip(18,5,(u,v)=>{
+    const z=THREE.MathUtils.lerp(-2.34,-1.91,u),s=crossSection(z);
+    return V((v*2-1)*s.beam*.79,s.sheer+.054-.006*(v*2-1)**2,z);
+  },false),decking);
+  const hatch=crossSection(-1.91);
+  box(0,hatch.sheer+.031,-1.907,hatch.beam*1.58,.041,.018,recess);
   const deckWidth=crossSection(-1.80).beam-.018;
   box(0,crossSection(-1.80).sheer-.017,-1.797,deckWidth*2,.050,.026,dark);
-  tube([V(-.078,.686,-2.20),V(-.072,.729,-2.20),V(-.053,.739,-2.20),V(.053,.739,-2.20),V(.072,.729,-2.20),V(.078,.686,-2.20)],.010,dull,18,7);
+  tube([V(-.078,.722,-2.20),V(-.072,.762,-2.20),V(-.053,.772,-2.20),V(.053,.772,-2.20),V(.072,.762,-2.20),V(.078,.722,-2.20)],.010,dull,18,7);
 
   // A worn painter runs along the near side through the oarlock eyes and
   // around a small stern cleat, with a sag between each attachment.
@@ -301,6 +318,12 @@ export function createBoat() {
         yoke,yoke.clone().add(V(0,.028,.033)),yoke.clone().add(V(0,.068,.040))],.008,dark,15,7);
     }
     const loop=exteriorEye(1.20,side);
+    const sideEye=[];
+    for(let i=0;i<20;i++){
+      const a=i/20*Math.PI*2;
+      sideEye.push(loop.clone().add(V(side*(.020+.009*Math.cos(a)),.028*Math.sin(a),.035*Math.cos(a))));
+    }
+    tube(sideEye,.0055,dark,20,6,true);
     const p=skin(2.08,.766,side);
     const q=skin(.27,.84,side);
     const b=skin(-1.86,.864,side);
@@ -326,7 +349,7 @@ export function createBoat() {
       y=s.sheer-.105*(1-v)+.028*Math.sin(v*.5*Math.PI);
     }else{
       const v=(t-.29)/.71;
-      x=s.beam-.328*v-.045*Math.sin(v*Math.PI)+.022*Math.sin(u*18+v*4)*Math.sin(v*Math.PI);
+      x=s.beam-.197*v-.051*Math.sin(v*Math.PI)+.034*Math.sin(u*18+v*4)*Math.sin(v*Math.PI);
       y=s.sheer+.030-.44*v**.76+.022*Math.sin(v*Math.PI*2+u*8)*v;
     }
     const fold=Math.sin(u*30+Math.cos(t*5)*1.5)+.49*Math.sin(u*61-t*4);
@@ -370,7 +393,10 @@ export function createBoat() {
     const z=-1.14+k*.020;
     for(let j=0;j<=27;j++){
       const a=j/27*Math.PI*2;
-      pts.push(V(.22+k*.007+Math.cos(a)*(.120-k*.008),.229+k*.006+Math.sin(a*2+k)*.013,z+Math.sin(a)*.085));
+      const x=.22+k*.007+Math.cos(a)*(.120-k*.008);
+      const zz=z+Math.sin(a)*.085;
+      const floor=Math.max(-.062,crossSection(zz).keel+.135);
+      pts.push(V(x,floor+.010+k*.005+Math.sin(a*2+k)*.003,zz));
     }
     tube(pts,.007,k%3?rope:ropeTwine,28,6,true);
   }

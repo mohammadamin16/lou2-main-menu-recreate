@@ -36,9 +36,9 @@ html, body, #stage, #picture, #sea {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(180deg, rgb(5 18 28 / 10%), transparent 51%),
-    radial-gradient(ellipse 52% 116% at 49% 53%,
-      rgb(6 17 26 / 3%) 32%, rgb(6 17 26 / 6%) 56%, rgb(3 13 22 / 35%) 95%, rgb(2 11 18 / 43%) 112%);
+  background: linear-gradient(180deg, rgb(5 18 28 / 8%), transparent 51%),
+    radial-gradient(ellipse 52% 98% at 50% 55%,
+      rgb(6 17 26 / 2%) 32%, rgb(6 17 26 / 5%) 55%, rgb(3 13 22 / 38%) 95%, rgb(3 13 22 / 38%) 112%);
 }
 
 #prompt {

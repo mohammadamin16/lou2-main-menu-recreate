@@ -9,7 +9,12 @@ function materials() {
   if (palette) return palette;
   const enamel = loader.load(`${import.meta.env.BASE_URL}fixture-enamel.webp`);
   const alloyPatina = loader.load(`${import.meta.env.BASE_URL}fixture-casting.webp`);
+  const legSurface=loader.load(`${import.meta.env.BASE_URL}fixture-casting-surface.webp`);
+  legSurface.anisotropy=4;
+  legSurface.wrapS=THREE.RepeatWrapping;
   const timber = loader.load(`${import.meta.env.BASE_URL}fixture-timber.webp`);
+  const timberRoughness=loader.load(`${import.meta.env.BASE_URL}fixture-timber-roughness.webp`);
+  timberRoughness.wrapS=THREE.RepeatWrapping;
   for (const texture of [enamel, timber, alloyPatina]) {
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = 4;
@@ -19,23 +24,31 @@ function materials() {
     color, roughness, metalness, map: enamel, bumpMap: enamel, bumpScale: 0.00065,
   });
   palette = {
-    blue: metal(0x83aabd, 0.35, 0.41),
+    blue: metal(0x587a90, 0.57, 0.27),
     lid: metal(0x4a606e, 0.40, 0.41),
-    enamel: metal(0xa5bac8, 0.32, 0.48),
-    stripe: metal(0x433c4d, 0.53, 0.28),
+    enamel: metal(0xa2b8c9, 0.47, 0.37),
+    stripe: metal(0x423e4d, 0.52, 0.21),
     edge: metal(0xacbac2, 0.43, 0.70),
-    alloy: metal(0x505861, 0.36, 0.67),
+    alloy: metal(0x48515a, 0.31, 0.72),
     casting: metal(0x343a41, 0.41, 0.55),
     black: metal(0x11191e, 0.41, 0.51),
     rubber: new THREE.MeshStandardMaterial({color:0x181d21, roughness:0.85, metalness:0.03}),
+    rearCover: metal(0x273138, .53, .36),
     rust: metal(0x403b36, 0.83, 0.34),
-    leg: new THREE.MeshStandardMaterial({color:0x9aa6af,map:alloyPatina,bumpMap:alloyPatina,
-      roughness:0.48,metalness:0.47,bumpScale:.002}),
+    leg: new THREE.MeshStandardMaterial({color:0x7c8b93,map:alloyPatina,bumpMap:alloyPatina,
+      roughnessMap:legSurface,metalnessMap:legSurface,roughness:.91,metalness:.90,bumpScale:.0017}),
     timber: new THREE.MeshStandardMaterial({
       color:0xd8dfe2, map:timber, bumpMap:timber, bumpScale:0.007,
-      vertexColors:true, roughness:0.83, metalness:0.07, side:THREE.DoubleSide,
+      vertexColors:true, roughness:1, roughnessMap:timberRoughness, metalness:0.025, side:THREE.DoubleSide,
     }),
   };
+  const finEdge=palette.leg.clone();
+  finEdge.color.setHex(0xc2cbc9);
+  finEdge.roughness=.70;
+  finEdge.metalness=.86;
+  palette.finEdge=finEdge;
+  palette.blue.envMapIntensity=.71;
+  palette.enamel.envMapIntensity=.90;
   return palette;
 }
 
@@ -104,15 +117,19 @@ function casting(parent, rings, materialsUsed, band, exponent=0.68, count=48) {
 
 function propeller(parent, m) {
   const prop=new THREE.Group();
-  prop.position.set(0,-.625,.157);
+  prop.position.set(0,-.644,.136);
+  prop.scale.set(.76,.92,.85);
+  prop.rotation.z=.62;
   parent.add(prop);
   bar(prop,vector(0,0,-.102),vector(0,0,.095),.063,m.casting,24,.048);
-  bar(prop,vector(0,0,.09),vector(0,0,.117),.032,m.edge,6,.024);
-  const bladeMaterial = m.alloy.clone();
-  bladeMaterial.map = bladeMaterial.bumpMap = null;
+  bar(prop,vector(0,0,.09),vector(0,0,.117),.032,m.alloy,6,.024);
+  const bladeMaterial = m.leg.clone();
+  bladeMaterial.color.setHex(0x465259);
+  bladeMaterial.metalness=.68;
+  bladeMaterial.roughness=.36;
   bladeMaterial.side = THREE.DoubleSide;
   for (let b=0;b<3;b++) {
-    const positions=[], faces=[];
+    const positions=[], faces=[], uvs=[];
     const widthSteps=6, lengthSteps=12;
     for(let i=0;i<=lengthSteps;i++){
       const u=i/lengthSteps, r=.039+.146*u;
@@ -122,6 +139,7 @@ function propeller(parent, m) {
         const angle=b*tau/3+.26+.62*u+f*width;
         const pitch=.064*f*(.24+u*.76)+.022*u+.012*(1-f*f);
         positions.push(Math.cos(angle)*r,Math.sin(angle)*r,pitch);
+        uvs.push(.36+.32*u,.18+.65*v);
         if (i===lengthSteps || j===widthSteps) continue;
         const a=i*(widthSteps+1)+j, n=a+widthSteps+1;
         faces.push(a,n+1,n,a,a+1,n+1);
@@ -129,6 +147,7 @@ function propeller(parent, m) {
     }
     const geometry=new THREE.BufferGeometry();
     geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+    geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
     geometry.setIndex(faces); geometry.computeVertexNormals();
     mesh(prop,geometry,bladeMaterial);
   }
@@ -160,12 +179,15 @@ export function createMotor() {
     bracket.rotation.y=-Math.PI/2; bracket.position.x=sign*.109+.01;
   }
   const steering=new THREE.Group();
-  steering.position.set(0,.529,.193);
-  steering.scale.set(.77,.71,.75);
-  steering.rotation.y=.27;
+  steering.position.set(.002,.548,.186);
+  steering.scale.setScalar(.70);
+  steering.rotation.y=.05;
   motor.add(steering);
   const engine=new THREE.Group();
-  engine.rotation.x=-.69;
+  // The swivel turns about the shaft after the engine tilts off the transom.
+  // That exposes the end cover as well as the long port face of the cowling.
+  engine.rotation.set(-.745,.58,0,'XYZ');
+  engine.scale.set(1.22,.93,.98);
   steering.add(engine);
 
   // Cowling has a high aft shoulder, a long recessed side reveal and dark end covers.
@@ -180,35 +202,36 @@ export function createMotor() {
     [.693,.175,.283,.009,.023], [.709,.155,.258,.013,.021],
     [.721,.120,.210,.018,.017], [.733,.014,.040,.021,.004],
   ];
-  // The pressed cowling's ridge sits higher on the port edge of the lid.
+  // The pressed lid curls over a narrow rim; the aft cover breaks away more
+  // steeply than the long painted sides.
   for (const ring of cowl) {
-    const rise = THREE.MathUtils.smoothstep(ring[0], .43, .68);
-    ring.push(-.052 * rise);
-    ring[0] += .038 * rise;
+    const rise = THREE.MathUtils.smoothstep(ring[0], .54, .68);
+    ring.push(-.012 * rise);
+    ring[0] += .011 * rise;
   }
-  const bands=[6,6,5,6,1,1,4,6,2,2,0,2,3,0,3,3,3];
-  const bonnet = casting(engine,cowl,[m.blue,m.enamel,m.stripe,m.lid,m.edge,m.alloy,m.black],
-    (j,a)=>Math.sin(a)>.955&&j>2&&j<12?6:bands[j],.49,56);
-  // The crown breaks over the rear cover, which slopes down to the exhaust vents.
+  const bands=[6,6,5,6,1,1,4,6,2,2,0,4,3,0,3,3,3];
+  const bonnet = casting(engine,cowl,[m.blue,m.enamel,m.stripe,m.lid,m.edge,m.alloy,m.black,m.rearCover],
+    (j,a)=>Math.sin(a)>.83 && j>2 && j<15 ? (j>4?7:6) : bands[j],.37,72);
   const crown = bonnet.geometry.attributes.position;
   for (let i=0;i<crown.count;i++) {
-    const bevel = Math.max(0,crown.getZ(i)-.145)*.84;
-    crown.setY(i,crown.getY(i)-bevel*THREE.MathUtils.smoothstep(crown.getY(i),.52,.71));
+    const z = crown.getZ(i);
+    const bevel = Math.max(0,z-.22)*.34 + Math.max(0,-z-.12)*.41;
+    crown.setY(i,crown.getY(i)-bevel*THREE.MathUtils.smoothstep(crown.getY(i),.53,.71));
   }
   bonnet.geometry.computeVertexNormals();
-  bonnet.scale.set(.87,.98,1.14);
   // Cast exhaust shroud tapers into the gearcase below the water pump.
-  casting(engine,[
+  const leg = casting(engine,[
     [-.624,.052,.097,.045],[-.575,.072,.094,.045],[-.483,.078,.105,.032],
     [-.402,.085,.114,.021],[-.280,.089,.105,.010],[.154,.103,.137,-.015],
     [.26,.123,.148,-.020],[.34,.131,.156,-.026],[.375,.119,.156,-.019],
   ],[m.leg,m.black],j=>j>6?1:0,.69,40);
+  leg.scale.set(.74,1,.84);
   // The two thin anti-ventilation flanges have rolled, scuffed edges.
-  for (const [y,w,l] of [[-.372,.133,.208],[-.458,.155,.226]]) {
+  for (const [y,w,l] of [[-.372,.120,.195],[-.469,.141,.218]]) {
     casting(engine,[
-      [y-.012,w*.81,l*.89,.057],[y-.005,w,l,.057],
-      [y+.004,w,l,.057],[y+.014,w*.66,l*.77,.042],
-    ],[m.black,m.alloy],j=>j===1?1:0,.81,40);
+      [y-.020,w*.80,l*.87,.055],[y-.008,w,l,.055],
+      [y+.005,w,l,.055],[y+.019,w*.68,l*.77,.042],
+    ],[m.black,m.finEdge],j=>j===1?1:0,.58,44);
   }
   casting(engine,[
     [-.691,.033,.067,.045],[-.674,.068,.108,.047],[-.642,.077,.156,.041],
@@ -221,11 +244,13 @@ export function createMotor() {
   skeg.rotation.y=-Math.PI/2; skeg.position.x=.0105;
   propeller(engine,m);
   // The exposed steering swivel, grease caps and lug interrupt the main leg silhouette.
-  bar(engine,vector(-.078,-.265,-.120),vector(-.078,.214,-.120),.039,m.black,16,.046);
+  bar(engine,vector(-.064,-.265,-.106),vector(-.064,.214,-.099),.029,m.black,16,.032);
   for(const y of [-.249,.185]) {
-    bar(engine,vector(-.123,y,-.095),vector(-.061,y,-.095),.041,m.alloy,8);
+    bar(engine,vector(-.099,y,-.095),vector(-.064,y,-.095),.029,m.black,8);
   }
-  bar(engine,vector(-.104,-.258,-.129),vector(-.038,-.258,-.129),.025,m.edge,6);
+  // A rubbed alloy cap on the lower port inspection fitting catches the sky.
+  const cap=box(engine,[.042,.050,.115],[-.083,-.260,-.102],m.finEdge);
+  cap.rotation.x=-.22;
 
   // Folding tiller slopes inward across the aft bench.
   const start=vector(-.137,.364,-.120), knuckle=vector(-.188,.343,-.474);

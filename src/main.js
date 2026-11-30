@@ -3,6 +3,7 @@ import './style.css';
 import { createBoat } from './boat.js';
 import { createEnvironment, waterHeight } from './environment.js';
 import { createMotor, createMooring } from './fixtures.js';
+import { createSkiffSkylight } from './skylight.js';
 import { createLens } from './lens.js';
 import { createSoundscape } from './sound.js';
 
@@ -53,9 +54,38 @@ function startScene() {
   motor.position.y -= .097;
   boat.add(hull, motor);
   scene.add(boat);
+  const updateSkylight = createSkiffSkylight(boat);
   const mooring = createMooring();
   mooring.group.position.set(1.033, 0, 2.289);
   scene.add(mooring.group);
+
+  // The line fixes the starboard aft cleat; the free bow sweeps a much wider arc.
+  const cleat = new THREE.Vector3(.620, .364 * hull.scale.y, 2.126);
+  const rotatedCleat = new THREE.Vector3();
+  boat.rotation.order = 'YXZ';
+
+  function floatBoat(time) {
+    const yaw = .006 + .052 * Math.sin(.39 * time - 2.06) + .018 * Math.sin(.20 * time + 1.4);
+    const sinYaw = Math.sin(yaw), cosYaw = Math.cos(yaw);
+    const anchorX = cleat.x - .035 + .023 * Math.sin(.39 * time - 2.25);
+    const anchorZ = cleat.z + .042 + .018 * Math.sin(.46 * time);
+    // Average buoyancy over both sides of the hull. The mass of the skiff
+    // delays its response, so capillary waves ripple past without rocking it.
+    function support(u, v) {
+      const du = u - cleat.x, dv = v - cleat.z;
+      const x = anchorX + du * cosYaw + dv * sinYaw;
+      const z = anchorZ - du * sinYaw + dv * cosYaw;
+      return .58 * waterHeight(x, z, time - .27) + .42 * waterHeight(x, z, time - 1.16);
+    }
+    const bow = (support(-.38, -1.55) + support(.38, -1.55)) / 2;
+    const stern = (support(-.58, 1.52) + support(.58, 1.52)) / 2;
+    const beamSlope = (support(.65, -.3) - support(-.65, -.3)) / 1.30;
+    const pitch = .010 + .49 * Math.atan2(bow - stern, 3.07);
+    boat.rotation.set(pitch, yaw, -.036 + .27 * Math.atan(beamSlope));
+    rotatedCleat.copy(cleat).applyQuaternion(boat.quaternion);
+    const anchorY = cleat.y - .037 + .40 * stern + .13 * bow;
+    boat.position.set(anchorX, anchorY, anchorZ).sub(rotatedCleat);
+  }
 
   let width = 0;
   let height = 0;
@@ -87,7 +117,7 @@ function startScene() {
   }
   resize();
 
-  let time = 6.2;
+  let time = 1.8;
   let previousFrame = null;
   let frameRequest;
   let lastControllerState = false;
@@ -113,20 +143,10 @@ function startScene() {
     previousFrame = stamp;
     if (!motionPreference.matches) time += elapsed;
     if (hasContext && (!motionPreference.matches || needsRender)) {
-      // The bow can yaw around the tether while the shorter waves pass under the keel.
-      const yaw = -.044 + .030 * Math.sin(time * .34) + .018 * Math.sin(time * .193 + 1);
-      const cy = Math.cos(yaw), sy = Math.sin(yaw);
-      const x = -2 * sy + .026 * Math.sin(time * .47);
-      const z = .034 * Math.cos(time * .39);
-      const surface = (u, v) => waterHeight(x + u * cy + v * sy, z - u * sy + v * cy, time);
-      const bow = surface(0, -1.5), stern = surface(0, 1.5);
-      const port = surface(-.63, 0), starboard = surface(.63, 0);
-      boat.position.set(x, (bow + stern + port + starboard) * .25, z);
-      boat.rotation.order = 'YXZ';
-      boat.rotation.set(Math.atan2(bow - stern, 3) * .64 + .009 * Math.sin(time * .69),
-        yaw, -.022 + Math.atan2(starboard - port, 1.26) * .37);
+      floatBoat(time);
       mooring.update(time, hull);
-      environment.update(time, boat);
+      updateSkylight();
+      environment.update(time, boat, mooring.group);
       lens.render(scene, time);
       if (assetsReady) canvas.classList.add('live');
       needsRender = false;
