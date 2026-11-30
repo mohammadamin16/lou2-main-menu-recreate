@@ -35,6 +35,10 @@ const waterShader = {
     tDiffuse: { value: null },
     textureMatrix: { value: new THREE.Matrix4() },
     waterTime: { value: 0 },
+    gridCenter: { value: new THREE.Vector2() },
+    trail: { value: [] },
+    trailCount: { value: 0 },
+    trailPhase: { value: 0 },
     hullPose: { value: new THREE.Vector3() },
     pilePosition: { value: new THREE.Vector2() },
     ripples: { value: null },
@@ -42,6 +46,7 @@ const waterShader = {
   },
   vertexShader: /* glsl */`
     uniform float waterTime;
+    uniform vec2 gridCenter;
     varying vec3 waterPosition;
     varying vec2 longSlope;
     varying float swellHorizon;
@@ -56,7 +61,8 @@ const waterShader = {
     }
 
     void main() {
-      vec2 p = vec2(position.x, -position.y);
+      vec2 local = vec2(position.x, -position.y);
+      vec2 p = local + gridCenter;
       vec3 surface = vec3(0.0);
       vec2 ahead = vec2(0.);
       vec2 outgoing = normalize(p - cameraPosition.xz);
@@ -64,7 +70,7 @@ const waterShader = {
       vec2 crestAngle = (ahead - surface.x) / vec2(.52,1.61);
       swellHorizon = max(0., max(crestAngle.x, crestAngle.y));
       // The far grid represents the wind-averaged surface under the mist.
-      surface *= 1. - smoothstep(14.,32.,max(abs(p.x),abs(p.y)));
+      surface *= 1. - smoothstep(14.,32.,max(abs(local.x),abs(local.y)));
       vec3 displaced = vec3(position.xy, surface.x);
       waterPosition = (modelMatrix * vec4(displaced, 1.0)).xyz;
       longSlope = surface.yz;
@@ -79,6 +85,10 @@ const waterShader = {
     uniform vec2 pilePosition;
     uniform vec3 horizon;
     uniform float waterTime;
+    uniform vec2 gridCenter;
+    uniform vec4 trail[18];
+    uniform int trailCount;
+    uniform float trailPhase;
     varying vec3 waterPosition;
     varying vec2 longSlope;
     varying float swellHorizon;
@@ -93,6 +103,33 @@ const waterShader = {
       w = w*w*(3.-2.*w);
       return mix(mix(hashCell(cell),hashCell(cell+vec2(1.,0.)),w.x),
                  mix(hashCell(cell+vec2(0.,1.)),hashCell(cell+1.),w.x),w.y)-.5;
+    }
+
+    // Each sample is a past propeller position, heading and signed speed.
+    // Prop wash spreads and dissolves where it was emitted, even in a turn.
+    float propWash(vec2 p, vec2 noise) {
+      float foam = 0.;
+      vec2 previous = hullPose.xy + 2.20*vec2(sin(hullPose.z),cos(hullPose.z));
+      for (int i = 0; i < 18; i++) {
+        if (i >= trailCount) break;
+        vec4 mark = trail[i];
+        float age = float(i) * .20 + trailPhase;
+        float strength = min(1., abs(mark.w) / 3.5);
+        vec2 aft = vec2(sin(mark.z),cos(mark.z)) * sign(mark.w);
+        vec2 center = mark.xy + aft*.29*age;
+        vec2 segment = center - previous;
+        float along = clamp(dot(p-previous,segment) / max(.0001,dot(segment,segment)),0.,1.);
+        vec2 closest = previous + along*segment;
+        float crossTrack = length(p - closest + .058*noise);
+        float halfWidth = .13 + age*(.37 + .14*strength);
+        float edge = (crossTrack - halfWidth) / (.12 + age*.10);
+        float crest = max(0., 1.-edge*edge);
+        float u = crossTrack / halfWidth;
+        float churn = max(0.,1.-u*u);
+        foam = max(foam, (crest*.44 + churn*.72) * strength * exp(-age*.82));
+        previous = center;
+      }
+      return foam;
     }
 
     void main() {
@@ -168,7 +205,7 @@ const waterShader = {
       float pileLane = 1. - smoothstep(.22,.55,abs(dot(pileOffset,crossView)));
       float reflectedDepth = mix(hullDepth,pileDepth,pileLane);
       vec3 hit = waterPosition + ray * (reflectedDepth / max(.55, -dot(ray.xz,look)));
-      vec4 projected = textureMatrix * vec4(hit.x, -hit.z, hit.y, 1.);
+      vec4 projected = textureMatrix * vec4(hit.x-gridCenter.x, gridCenter.y-hit.z, hit.y, 1.);
       vec2 reflectedUV = clamp(projected.xy / projected.w, vec2(.002),vec2(.998));
       // The unresolved capillary waves widen the reflected image. The
       // footprint grows with the path length between water and reflecting object.
@@ -203,6 +240,11 @@ const waterShader = {
       vec3 color = mix(surface, horizon * (1.0 + bank * (0.23 * lowMist + 0.08 * mistWisps - .035)), haze);
       // Indirect light is occluded beneath the overhanging transom.
       color *= mix(.55,1.,smoothstep(.20,.93,radial));
+      if (trailCount > 0 && range < 34.) {
+        float wash = propWash(p, slopeA);
+        float bubbles = smoothstep(-.28,.67, slopeB.x+.53*slopeA.y + vapor(p*9.+t*.27)*.65);
+        color = mix(color, vec3(.42,.53,.55), clamp(wash*(.11+.78*bubbles)*(1.-haze),0.,.8));
+      }
       gl_FragColor = vec4(color, 1.0);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -281,7 +323,7 @@ export function createEnvironment(renderer, scene, camera) {
   key.shadow.normalBias = 0.009;
   key.shadow.bias = -0.00015;
   key.shadow.radius = 2.7;
-  scene.add(skylight, key);
+  scene.add(skylight, key, key.target);
 
   const ripples = textureLoader.load(`${import.meta.env.BASE_URL}water-ripples.png`);
   ripples.wrapS = ripples.wrapT = THREE.RepeatWrapping;
@@ -304,14 +346,42 @@ export function createEnvironment(renderer, scene, camera) {
   water.frustumCulled = false;
   scene.add(water);
 
+  const uniforms = water.material.uniforms;
+  const marks = Array.from({length: 18}, () => new THREE.Vector4());
+  uniforms.trail.value = marks;
+  let sinceMark = 0, markCount = 0;
   return {
-    update(timeSeconds, boat, pile) {
+    update(timeSeconds, boat, pile, driving, dt) {
+      if (driving.active) {
+        sinceMark += dt;
+        if (sinceMark >= .20) {
+          sinceMark %= .20;
+          const mark = marks.pop();
+          const heading = boat.rotation.y;
+          mark.set(boat.position.x + 2.20*Math.sin(heading), boat.position.z + 2.20*Math.cos(heading), heading, driving.speed);
+          marks.unshift(mark);
+          markCount = Math.min(markCount + 1, marks.length);
+        }
+      } else {
+        markCount = sinceMark = 0;
+      }
+      uniforms.trailCount.value = markCount;
+      uniforms.trailPhase.value = sinceMark;
+      const gx = driving.active ? Math.round(boat.position.x) : 0;
+      const gz = driving.active ? Math.round(boat.position.z) : 0;
+      uniforms.gridCenter.value.set(gx, gz);
+      water.position.set(gx, 0, gz);
+      const lightX = driving.active ? boat.position.x : 0;
+      const lightZ = driving.active ? boat.position.z : 0;
+      key.position.set(lightX - 4.5, 6.8, lightZ - 3.7);
+      key.target.position.set(lightX, 0, lightZ);
       water.material.uniforms.pilePosition.value.set(pile.position.x, pile.position.z);
       water.material.uniforms.hullPose.value.set(boat.position.x, boat.position.z, boat.rotation.y);
       water.material.uniforms.waterTime.value = timeSeconds;
       scene.backgroundRotation.y = Math.sin(timeSeconds * 0.003) * 0.016;
       // The near transom is clear and the bow progressively recedes into sea mist.
-      scene.fog.near = Math.max(0.5, camera.position.length() - 0.85);
+      const subjectDistance = driving.active ? camera.position.distanceTo(boat.position) : camera.position.length();
+      scene.fog.near = Math.max(driving.active ? 4.5 : 0.5, subjectDistance - 0.85);
       scene.fog.far = scene.fog.near + 9.85;
     },
     resize(width, height) {

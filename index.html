@@ -11,8 +11,9 @@
   <body>
     <main id="stage" aria-label="An empty motorboat moored on a dark, fogbound sea">
       <div id="picture" aria-hidden="true"><canvas id="sea"></canvas></div>
-      <p class="sr-only" id="instructions">Press a key, a controller button, or tap to listen and hide the title prompt. Press Escape or tap again to return.</p>
+      <p class="sr-only" id="instructions">Click, tap, or press Enter to listen. Hold W to cast off and accelerate, S to brake and reverse, and A or D to steer. Press C to switch between chase and onboard views. Drag sideways to look around or scroll to change distance. Press Escape to return to the mooring.</p>
       <button id="prompt" type="button" aria-describedby="instructions">Press any button</button>
+      <p id="helm-hint" aria-hidden="true"><span class="moored-hint">Hold W to cast off</span><span class="riding-hint">W / S throttle &amp; reverse · A / D steer · C view · Esc return</span></p>
       <span id="status" class="sr-only" role="status"></span>
     </main>
     <script type="module" src="/src/main.js"></script>

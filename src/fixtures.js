@@ -151,6 +151,7 @@ function propeller(parent, m) {
     geometry.setIndex(faces); geometry.computeVertexNormals();
     mesh(prop,geometry,bladeMaterial);
   }
+  return prop;
 }
 
 export function createMotor() {
@@ -242,7 +243,7 @@ export function createMotor() {
   fin.quadraticCurveTo(.085,-.823,-.051,-.724); fin.closePath();
   const skeg = mesh(engine,new THREE.ExtrudeGeometry(fin,{depth:.021,bevelEnabled:true,bevelSize:.006,bevelThickness:.004,bevelSegments:2}),m.casting);
   skeg.rotation.y=-Math.PI/2; skeg.position.x=.0105;
-  propeller(engine,m);
+  const screw = propeller(engine,m);
   // The exposed steering swivel, grease caps and lug interrupt the main leg silhouette.
   bar(engine,vector(-.064,-.265,-.106),vector(-.064,.214,-.099),.029,m.black,16,.032);
   for(const y of [-.249,.185]) {
@@ -269,7 +270,23 @@ export function createMotor() {
   for (let i=0;i<5;i++) {
     box(engine,[.152-.012*Math.abs(2-i),.006,.008],[0,.455+i*.014,.305],m.rubber);
   }
-  return motor;
+  return {
+    group: motor,
+    update(dt, riding, speed, helm) {
+      // The tilt hinge and swivel stay on the transom as the lower unit drops.
+      const blend = 1 - Math.exp(-4.5 * dt);
+      engine.rotation.x = THREE.MathUtils.lerp(engine.rotation.x, riding ? -.055 : -.745, blend);
+      engine.rotation.y = THREE.MathUtils.lerp(engine.rotation.y, riding ? 0 : .58, blend);
+      steering.rotation.y = THREE.MathUtils.lerp(steering.rotation.y, riding ? -.46 * helm : .05, blend);
+      if (riding) screw.rotation.z = (screw.rotation.z + dt * speed * 23) % tau;
+      else screw.rotation.z = .62;
+    },
+    stow() {
+      engine.rotation.set(-.745, .58, 0, 'XYZ');
+      steering.rotation.y = .05;
+      screw.rotation.z = .62;
+    },
+  };
 }
 
 function woodPile(m) {
@@ -372,7 +389,9 @@ export function createMooring() {
   const start=new THREE.Vector3(), end=vector(-.091,.467,.038), point=new THREE.Vector3();
   const tangent=new THREE.Vector3(), side=new THREE.Vector3(), up=new THREE.Vector3(), radial=new THREE.Vector3();
   const worldUp=vector(0,1,0);
-  function update(time,boat) {
+  function update(time,boat,attached = true) {
+    rope.visible = attached;
+    if (!attached) return;
     start.set(.620,.364,2.126);
     boat.localToWorld(start); group.worldToLocal(start);
     const sag=Math.min(.12,start.distanceTo(end)*.112);

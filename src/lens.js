@@ -17,7 +17,7 @@ export function createLens(renderer, camera) {
       texel: {value: new THREE.Vector2()},
       viewScale: {value: new THREE.Vector2()},
       clipRange: {value: new THREE.Vector2(camera.near, camera.far)},
-      filmTime: {value: 0},
+      filmTime: {value: 0}, focusDistance: {value: 7.25},
     },
     vertexShader: `
       varying vec2 vUv;
@@ -27,7 +27,7 @@ export function createLens(renderer, camera) {
       varying vec2 vUv;
       uniform sampler2D image, depth;
       uniform vec2 texel, viewScale, clipRange;
-      uniform float filmTime;
+      uniform float filmTime, focusDistance;
       float distanceToEye(vec2 uv) {
         float d = texture2D(depth, uv).r;
         return clipRange.x * clipRange.y / (clipRange.y - d * (clipRange.y - clipRange.x));
@@ -57,7 +57,7 @@ export function createLens(renderer, camera) {
         if (range < 16.) ao = contactShadow(p, n);
         // Set focus in the aft half. Blur falls on the near face of a swell
         // and on the bow together, independent of the device pixel ratio.
-        float coc = clamp(abs(1. - 7.25 / range) * 4.7, .43, 2.6);
+        float coc = clamp(abs(1. - focusDistance / range) * 4.7, .43, 2.6);
         coc *= (1. / texel.y) / 720.;
         vec2 radius = texel * coc;
         vec3 rgb = texture2D(image, vUv).rgb * .32;
@@ -86,8 +86,9 @@ export function createLens(renderer, camera) {
       const halfHeight = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
       material.uniforms.viewScale.value.set(halfHeight * camera.aspect, halfHeight);
     },
-    render(scene, time) {
+    render(scene, time, focusDistance = 7.25) {
       material.uniforms.filmTime.value = time;
+      material.uniforms.focusDistance.value = focusDistance;
       renderer.setRenderTarget(target);
       renderer.render(scene, camera);
       renderer.setRenderTarget(null);

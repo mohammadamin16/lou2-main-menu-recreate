@@ -5,6 +5,7 @@ export function createSoundscape() {
   let phrase = 0;
   let playing = false;
   let revision = 0, suspendTimer;
+  let firing, engineTone, engineGain, engineLoad = -1;
 
   function initialize() {
     context = new AudioContext();
@@ -101,6 +102,27 @@ export function createSoundscape() {
   }
 
   return {
+    setMotor(riding, speed) {
+      if (!context) return;
+      const load = riding ? Math.min(Math.abs(speed) / 5.1, 1) : -1;
+      if (Math.abs(load - engineLoad) < .012) return;
+      engineLoad = load;
+      if (!firing) {
+        firing = context.createOscillator();
+        firing.type = 'sawtooth';
+        engineTone = context.createBiquadFilter();
+        engineTone.type = 'lowpass';
+        engineTone.Q.value = .75;
+        engineGain = context.createGain();
+        engineGain.gain.value = 0;
+        firing.connect(engineTone).connect(engineGain).connect(master);
+        firing.start();
+      }
+      const now = context.currentTime;
+      firing.frequency.setTargetAtTime(29 + 57*Math.max(load,0), now, .12);
+      engineTone.frequency.setTargetAtTime(135 + 370*Math.max(load,0), now, .18);
+      engineGain.gain.setTargetAtTime(riding ? .068 + .06*load : 0, now, .14);
+    },
     async setPlaying(value) {
       playing = value;
       const current = ++revision;

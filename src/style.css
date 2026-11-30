@@ -19,6 +19,7 @@ html, body, #stage, #picture, #sea {
   isolation: isolate;
   touch-action: manipulation;
   user-select: none;
+  cursor: grab;
 }
 
 #picture {
@@ -62,8 +63,29 @@ html, body, #stage, #picture, #sea {
 
 #prompt:hover { color: #e6eff7; }
 #prompt:focus-visible { outline: 1px solid currentColor; outline-offset: 6px; }
-#stage.listening { cursor: none; }
-#stage.listening #prompt { opacity: 0; pointer-events: none; }
+#stage.orbiting, #stage.orbiting #prompt { cursor: grabbing; }
+#stage.listening #prompt, #stage.riding #prompt { opacity: 0; pointer-events: none; }
+#helm-hint {
+  display: none;
+  position: absolute;
+  bottom: max(5%, env(safe-area-inset-bottom));
+  left: 6%;
+  margin: 0;
+  color: #d0dfef;
+  font-size: .85rem;
+  text-shadow: 0 1px 4px #0a141d;
+  pointer-events: none;
+}
+.riding-hint, .riding .moored-hint { display: none; }
+.riding .riding-hint { display: inline; }
+@media (any-hover: hover) {
+  .listening #helm-hint, .riding #helm-hint { display: block; }
+  .riding #helm-hint { animation: fade-helm-hint 8s forwards; }
+}
+@keyframes fade-helm-hint {
+  0%, 76% { opacity: .88; }
+  100% { opacity: 0; }
+}
 .sr-only {
   position: absolute;
   width: 1px;
