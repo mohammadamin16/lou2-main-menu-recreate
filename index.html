@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#435465" />
+    <meta name="description" content="A real-time Three.js recreation of the fogbound boat from The Last of Us Part II title screen." />
+    <link rel="icon" href="data:," />
+    <title>The Last of Us Part II — Main Menu Study</title>
+  </head>
+  <body>
+    <main id="stage" aria-label="An empty motorboat moored on a dark, fogbound sea">
+      <div id="picture" aria-hidden="true"><canvas id="sea"></canvas></div>
+      <p class="sr-only" id="instructions">Press a key, a controller button, or tap to listen and hide the title prompt. Press Escape or tap again to return.</p>
+      <button id="prompt" type="button" aria-describedby="instructions">Press any button</button>
+      <span id="status" class="sr-only" role="status"></span>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
