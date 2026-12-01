@@ -8,9 +8,9 @@ An unofficial Three.js recreation of the fogbound skiff from *The Last of Us Par
 
 [![The opening scene, then boat gameplay from chase and onboard views](docs/media/stillwater-preview.webp)][demo]
 
-[Watch the full demo with sound][demo] · [Download the MP4](docs/media/stillwater-demo.mp4?raw=true)
+[Watch the 1080p60 demo with stereo audio][demo] · [Download the MP4](docs/media/stillwater-demo.mp4?raw=true)
 
-[demo]: https://cdn.jsdelivr.net/gh/mohammadamin16/lou2-main-menu-recreate@9e9502c82a4242d4ada6bb70cbe36ceb472e031a/docs/media/stillwater-demo.mp4
+[demo]: https://cdn.jsdelivr.net/gh/mohammadamin16/lou2-main-menu-recreate@ebc396910e02e7a6a3877ca9c95671405ad39f89/docs/media/stillwater-demo.mp4
 
 ## Controls
 
